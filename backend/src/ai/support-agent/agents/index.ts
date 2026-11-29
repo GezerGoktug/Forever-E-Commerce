@@ -5,14 +5,14 @@ import { HumanMessage } from "@langchain/core/messages";
 import { normalizeChunkContent, parseAgentJSONContent, makeSafeForJsonRepair, isJsonStream } from "../../../util/ai-utils";
 import { classifierAgentOutputSchema } from "../schemas/classifierAgentOutputSchema";
 import { AGENT_NODES } from "../constants";
-import Workflow from "./workflow";
+import workflow, { WorkflowGraph } from "./workflow";
 import type { StreamEvent } from "@langchain/core/tracers/log_stream";
 import { StreamerConfigType } from "../../../util/streaming";
 
 type StreamingResponseType<T> = { eventStream: AsyncIterable<T>, configs: StreamerConfigType<T> };
 
 export class SupportAgent {
-    private static workflow: any = null;
+    private static app: ReturnType<WorkflowGraph["compile"]> | null = null;
     private static memorySaver = new MemorySaver();
 
     public static async deleteThreadByThreadId(threadId: string) {
@@ -57,17 +57,21 @@ export class SupportAgent {
 
         return formattedMessages;
     }
-    private static initializeWorkflow() {
-        const workflow = new Workflow();
-        this.workflow = workflow.getWorkflow();
+
+    private static initAgentApp() {
+        const workflowInstance = workflow.buildWorkflow();
+        this.app = workflowInstance.compile({ checkpointer: this.memorySaver });
+    }
+
+    private static getAgentApp() {
+        if (!this.app) {
+            this.initAgentApp();
+        }
+        return this.app!;
     }
 
     public static async callAgent(query: string, threadId: string): Promise<StreamingResponseType<StreamEvent>> {
-        if (!this.workflow) {
-            this.initializeWorkflow();
-        }
-
-        const app = this.workflow.compile({ checkpointer: this.memorySaver });
+        const app = this.getAgentApp();
 
         const invokeInput = { messages: [new HumanMessage(query)] };
 
