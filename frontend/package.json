@@ -10,7 +10,7 @@
         "prod:main": "pnpm --filter main preview",
         "i:admin": "pnpm --filter admin install",
         "i:main": "pnpm --filter main install",
-        "prebuild": "node prebuild.mjs",
+        "prebuild": "sh ./scripts/prebuild.sh",
         "build-configs": "pnpm --filter=plugins build",
         "build": "pnpm prebuild && pnpm build-configs && pnpm -r build"
     },
