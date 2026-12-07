@@ -1,0 +1,433 @@
+# General security rules for Node/Express/MongoDB/React (MERN) projects.
+#
+# They run together with Semgrep's maintained registry rulesets (see .husky/scripts/code-review.sh):
+#   p/default     general security rules for all languages
+#   p/nodejsscan  Node.js: NoSQL injection, $where, weak crypto, hardcoded passwords...
+#   p/expressjs   Express: SQL injection, open redirect, XSS, sendFile path traversal...
+# This file only holds what none of those catch (checked against a sample of common
+# vulnerabilities). Before adding a rule, check that the registry doesn't already have it.
+#
+# Severity:
+#   ERROR    real vulnerability, few false positives -> should block the commit
+#   WARNING  risky pattern that is sometimes intentional -> review, don't block
+# To block only on ERROR in the hook:  semgrep --config rules.yml --severity ERROR --error
+#
+# Tests: every rule has positive (// ruleid:) and negative (// ok:) cases in rules.test.js.
+#   semgrep --test --config rules.yml rules.test.js
+# Run it after changing any rule.
+#
+# Docs: https://semgrep.dev/docs/writing-rules/overview
+# Silence a single finding with a trailing `// nosemgrep: <rule-id>` comment.
+
+# --- Shared definitions (YAML anchors, reused by the rules below) ---
+
+# Anything coming from the HTTP request is user-controlled (Express convention: req).
+x-request-sources: &request-sources
+  - pattern-either:
+      - pattern: req.query
+      - pattern: req.body
+      - pattern: req.params
+      - pattern: req.headers
+      - pattern: req.cookies
+      - pattern: req.get(...)
+      - pattern: req.header(...)
+
+rules:
+  # ======================= Injection / server-side =======================
+
+  - id: ssrf-from-request
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Request data is used as the URL of a server-side HTTP request (SSRF): attackers can make the
+      server call internal services (e.g. cloud metadata at 169.254.169.254). Use an allow-list of hosts.
+    mode: taint
+    pattern-sources: *request-sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fetch($URL, ...)
+              - pattern: axios($URL, ...)
+              - pattern: axios.$M($URL, ...)
+              - pattern: got($URL, ...)
+              - pattern: got.$M($URL, ...)
+              - pattern: http.get($URL, ...)
+              - pattern: http.request($URL, ...)
+              - pattern: https.get($URL, ...)
+              - pattern: https.request($URL, ...)
+              - pattern: needle($M, $URL, ...)
+              - pattern: superagent.$M($URL, ...)
+              - pattern: undici.request($URL, ...)
+              - pattern: undici.fetch($URL, ...)
+          - focus-metavariable: $URL
+
+  - id: mongo-regex-from-request
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Request data used as a MongoDB $regex: attackers can send slow patterns (ReDoS) or match
+      everything (".*"). Escape it first (e.g. lodash escapeRegExp).
+    mode: taint
+    pattern-sources: *request-sources
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: escapeRegExp(...)
+          - pattern: $_.escapeRegExp(...)
+          - pattern: escapeRegex(...)
+          - pattern: escapeStringRegexp(...)
+    pattern-sinks:
+      - patterns:
+          - pattern: '{$regex: $R, ...}'
+          - focus-metavariable: $R
+
+  - id: prototype-pollution-deep-merge
+    languages: [javascript, typescript]
+    # WARNING: current lodash (>= 4.17.21) and deepmerge (>= 4) already block "__proto__".
+    # Still worth a look: old versions, custom merge helpers, and "constructor.prototype" paths.
+    severity: WARNING
+    message: >-
+      Request data is deep-merged into an object: on old library versions a "__proto__" key can
+      pollute Object.prototype for the whole app. Validate the shape first or pick the fields you need.
+    mode: taint
+    pattern-sources: *request-sources
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $LODASH.merge(...)
+              - pattern: $LODASH.mergeWith(...)
+              - pattern: $LODASH.defaultsDeep(...)
+              - pattern: $LODASH.set($O, $PATH, ...)
+              - pattern: $LODASH.setWith($O, $PATH, ...)
+              - pattern: $LODASH.zipObjectDeep(...)
+          - metavariable-regex:
+              metavariable: $LODASH
+              regex: ^(_|lodash)$
+      - pattern: $.extend(true, ...)
+      - pattern: jQuery.extend(true, ...)
+      - pattern: deepmerge(...)
+
+  - id: path-traversal-fs-from-request
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Request data used as a file path: path traversal risk (../../etc/passwd). Use path.basename() or an allow-list."
+    mode: taint
+    pattern-sources: *request-sources
+    pattern-sanitizers:
+      - pattern: path.basename(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fs.$F($P, ...)
+              - pattern: fs.promises.$F($P, ...)
+              - pattern: fsPromises.$F($P, ...)
+          - metavariable-regex:
+              metavariable: $F
+              regex: ^(readFile|readFileSync|createReadStream|writeFile|writeFileSync|createWriteStream|appendFile|appendFileSync|unlink|unlinkSync|rm|rmSync|readdir|readdirSync|stat|statSync|access|existsSync|copyFile|rename|open)$
+          - focus-metavariable: $P
+      # Kept separate: inside the block above $F is unbound here, so res.download never matched.
+      - patterns:
+          - pattern: $RES.download($P, ...)
+          - focus-metavariable: $P
+
+  - id: mass-assignment-from-request
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      The whole request body is written to the database: users can set fields they shouldn't
+      (role, isAdmin, price...). Pick the allowed fields explicitly.
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: new $MODEL(req.body, ...)
+              - pattern: 'new $MODEL({..., ...req.body, ...}, ...)'
+          # Built-in classes are not database models.
+          - metavariable-regex:
+              metavariable: $MODEL
+              regex: ^(?!(URLSearchParams|URL|Error|TypeError|Map|Set|WeakMap|Date|Buffer|Blob|FormData|Headers|Request|Response|Promise|Proxy|Array|Object|String)$)[A-Z]\w*$
+      - pattern: $M.create(req.body, ...)
+      - pattern: '$M.create({..., ...req.body, ...}, ...)'
+      - pattern: $M.insertMany(req.body, ...)
+      - patterns:
+          - pattern-either:
+              - pattern: $M.$UPDATE($ID, req.body, ...)
+              - pattern: '$M.$UPDATE($ID, {..., ...req.body, ...}, ...)'
+              - pattern: '$M.$UPDATE($ID, {..., $set: req.body, ...}, ...)'
+              - pattern: '$M.$UPDATE($ID, {..., $set: {..., ...req.body, ...}, ...}, ...)'
+          - metavariable-regex:
+              metavariable: $UPDATE
+              regex: ^(findByIdAndUpdate|findOneAndUpdate|findOneAndReplace|updateOne|updateMany|replaceOne|update)$
+      - patterns:
+          - pattern: Object.assign($DOC, req.body)
+          # Copying into a fresh object literal is not a database write.
+          - pattern-not: Object.assign({...}, req.body)
+      - pattern: $DOC.set(req.body)
+
+  - id: error-stack-in-response
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Error stack trace is sent to the client: it leaks file paths and internals. Log it instead."
+    pattern-either:
+      - pattern: '$RES.json({..., $K: $E.stack, ...})'
+      - pattern: '$RES.status($C).json({..., $K: $E.stack, ...})'
+      - pattern: $RES.send($E.stack)
+      - pattern: $RES.status($C).send($E.stack)
+
+  - id: sensitive-data-logged
+    languages: [javascript, typescript]
+    # WARNING: the name-based match can't know what a variable really holds.
+    severity: WARNING
+    message: "Request body/headers or a password/token/secret is logged. Logs are not a safe place for credentials."
+    patterns:
+      # Anywhere inside the log call: plain argument, template literal `${token}`, or { body: req.body }.
+      - pattern-inside: $LOGGER.$LEVEL(...)
+      - metavariable-regex:
+          metavariable: $LEVEL
+          regex: ^(log|info|warn|error|debug|trace|verbose|fatal)$
+      - pattern-either:
+          - pattern: req.body
+          - pattern: req.headers
+          - pattern: req.cookies
+          - patterns:
+              - pattern: $ARG
+              # The sensitive word must END the name: accessToken, user.password -> yes; tokenCount -> no.
+              - metavariable-regex:
+                  metavariable: $ARG
+                  regex: (?i)^[\w$.]*(password|passwd|pwd|token|tokens|secret|authorization|cookie|cookies|apikey|api_key|privatekey|private_key)$
+              # Don't flag again what req.body / req.headers / req.cookies already flagged.
+              - pattern-not-inside: req.body
+              - pattern-not-inside: req.headers
+              - pattern-not-inside: req.cookies
+
+  # ======================= Auth & crypto =======================
+
+  - id: insecure-random-for-secret
+    languages: [javascript, typescript]
+    # WARNING: decided by the variable name only.
+    severity: WARNING
+    message: >-
+      Math.random() is predictable and must not generate codes, tokens or passwords.
+      Use crypto.randomInt() / crypto.randomBytes() / crypto.randomUUID().
+    mode: taint
+    pattern-sources:
+      - pattern: Math.random()
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: const $V = $E
+              - pattern: let $V = $E
+              - pattern: var $V = $E
+              - pattern: $V = $E
+              - pattern: '{..., $V: $E, ...}'
+          # "code" alone is too broad (statusCode, colorCode, zipCode): only a bare `code`
+          # or a known security prefix (otpCode, verificationCode, reset_code...) counts.
+          - metavariable-regex:
+              metavariable: $V
+              regex: (?i).*(token|otp|secret|passw|pwd|nonce|salt|apikey|api_key|session_?id|csrf|(^|\.)code$|(verif\w*|reset|confirm\w*|auth|access|invite|activation|login|sms|email|otp|security|pin)_?code)
+          # A function named e.g. "sendResetCode" is not a secret value itself.
+          - metavariable-regex:
+              metavariable: $E
+              regex: ^(?!(async\s+)?(function\b|\([^()]*\)\s*(:[^=]*)?=>|[\w$]+\s*=>))
+          - focus-metavariable: $E
+
+  - id: jwt-sign-without-expiry
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "JWT is signed without expiresIn: a leaked token stays valid forever."
+    patterns:
+      - pattern-either:
+          - pattern: jwt.sign($P, $S)
+          - pattern: jwt.sign($P, $S, {...})
+          - pattern: jwt.sign($P, $S, {...}, $CB)
+          # Callback as 3rd argument = no options at all.
+          - pattern: jwt.sign($P, $S, function (...) {...})
+          - pattern: jwt.sign($P, $S, (...) => {...})
+      - pattern-not: 'jwt.sign($P, $S, {..., expiresIn: $E, ...}, ...)'
+      - pattern-not: 'jwt.sign({..., exp: $E, ...}, ...)'
+
+  - id: jwt-none-algorithm
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: 'JWT "none" algorithm accepts unsigned tokens: anyone can forge them.'
+    pattern-either:
+      - pattern: 'jwt.verify($T, $K, {..., algorithms: [..., "none", ...], ...}, ...)'
+      - pattern: 'jwt.sign($P, $K, {..., algorithm: "none", ...}, ...)'
+
+  - id: jwt-verify-without-algorithms
+    languages: [javascript, typescript]
+    # WARNING: jsonwebtoken >= 9 picks safe defaults from the key type; older versions don't.
+    severity: WARNING
+    message: >-
+      jwt.verify() without an explicit `algorithms` list: on jsonwebtoken < 9 this allows
+      algorithm confusion (e.g. RS256 public key used as an HS256 secret). Pass e.g. { algorithms: ["HS256"] }.
+    patterns:
+      - pattern-either:
+          - pattern: jwt.verify($T, $K)
+          - pattern: jwt.verify($T, $K, {...})
+          - pattern: jwt.verify($T, $K, {...}, $CB)
+          - pattern: jwt.verify($T, $K, function (...) {...})
+          - pattern: jwt.verify($T, $K, (...) => {...})
+      - pattern-not: 'jwt.verify($T, $K, {..., algorithms: $A, ...}, ...)'
+
+  - id: jwt-decode-without-verify
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "jwt.decode() does not check the signature: a forged token is accepted. Use jwt.verify()."
+    mode: taint
+    pattern-sources: *request-sources
+    pattern-sinks:
+      - pattern: jwt.decode(...)
+
+  - id: hardcoded-secret-fallback
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Secret falls back to a hardcoded value when the env var is missing. Fail fast instead."
+    patterns:
+      - pattern-either:
+          - pattern: process.env.$K || "..."
+          - pattern: process.env.$K ?? "..."
+      - pattern-not: process.env.$K || ""
+      - pattern-not: process.env.$K ?? ""
+      - metavariable-regex:
+          metavariable: $K
+          regex: (?i).*(secret|key|token|passw|pwd|private|credential).*
+      # Settings that only *describe* a secret (header name, algorithm, lifetime...) are not secrets.
+      - metavariable-regex:
+          metavariable: $K
+          regex: (?i)^(?!.*(HEADER|NAME|URL|URI|PATH|FILE|ALGO|EXPIR|TTL|ISSUER|AUDIENCE|PREFIX|HOST|PORT|LENGTH|_ID$)).*$
+
+  - id: bcrypt-low-cost
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "bcrypt cost (salt rounds) below 10 makes password hashes easy to brute-force."
+    patterns:
+      - pattern-either:
+          - pattern: bcrypt.hash($P, $N, ...)
+          - pattern: bcrypt.hashSync($P, $N)
+          - pattern: bcrypt.genSalt($N, ...)
+          - pattern: bcrypt.genSaltSync($N)
+      - metavariable-comparison:
+          metavariable: $N
+          comparison: $N < 10
+
+  - id: cookie-without-security-flags
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Auth/session cookie without `httpOnly: true` (Express defaults it to false) or with
+      `secure: false`: it can be read by any XSS or sent over plain HTTP.
+    patterns:
+      - pattern-either:
+          - pattern: $RES.cookie($N, $V)
+          - patterns:
+              - pattern: $RES.cookie($N, $V, {...})
+              - pattern-not: '$RES.cookie($N, $V, {..., httpOnly: true, ...})'
+          - pattern: '$RES.cookie($N, $V, {..., secure: false, ...})'
+      # Only cookies that carry credentials; a "theme" or "lang" cookie may be readable by JS.
+      - metavariable-regex:
+          metavariable: $N
+          regex: (?i).*(token|jwt|session|sess|sid|auth(?!or)|refresh|access|remember|login|credential).*
+
+  - id: cors-allow-all-with-credentials
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      CORS reflects any Origin while allowing credentials: every website can make logged-in
+      requests to this API and read the responses. Use an explicit allow-list of origins.
+    # Note: origin "*" + credentials is NOT listed: browsers refuse that combination,
+    # so it breaks the app instead of opening a hole.
+    pattern-either:
+      - pattern: 'cors({..., origin: true, ..., credentials: true, ...})'
+      - pattern: 'cors({..., origin: /.*/, ..., credentials: true, ...})'
+      - pattern: 'cors({..., origin: ($O, $CB) => $CB(null, true), ..., credentials: true, ...})'
+      - pattern: 'cors({..., origin: ($O, $CB) => { $CB(null, true); }, ..., credentials: true, ...})'
+      - pattern: 'cors({..., origin: function ($O, $CB) { $CB(null, true); }, ..., credentials: true, ...})'
+
+  - id: cors-origin-reflected-header
+    languages: [javascript, typescript]
+    # WARNING: harmless without Access-Control-Allow-Credentials; dangerous with it.
+    severity: WARNING
+    message: >-
+      The request's Origin header is copied into Access-Control-Allow-Origin. Together with
+      Access-Control-Allow-Credentials this lets any website read logged-in responses. Check it against an allow-list.
+    patterns:
+      - pattern-either:
+          - pattern: $RES.setHeader($H, $REQ.headers.origin)
+          - pattern: $RES.header($H, $REQ.headers.origin)
+          - pattern: $RES.set($H, $REQ.headers.origin)
+          - pattern: $RES.setHeader($H, $REQ.get("origin"))
+          - pattern: $RES.header($H, $REQ.get("origin"))
+          - pattern: $RES.set($H, $REQ.get("origin"))
+          - pattern: $RES.setHeader($H, $REQ.header("origin"))
+          - pattern: $RES.header($H, $REQ.header("origin"))
+          - pattern: $RES.set($H, $REQ.header("origin"))
+      - metavariable-regex:
+          metavariable: $H
+          regex: (?i)^["'`]access-control-allow-origin["'`]$
+
+  # ======================= Frontend =======================
+
+  - id: dom-xss-html-sink
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Non-constant HTML is written into the DOM: XSS risk. Use textContent, or sanitize it (e.g. DOMPurify)."
+    patterns:
+      - pattern-either:
+          - pattern: $EL.innerHTML = $V
+          - pattern: $EL.outerHTML = $V
+          - pattern: $EL.insertAdjacentHTML($POS, $V)
+          - pattern: document.write($V)
+          - pattern: document.writeln($V)
+      - pattern-not: $EL.innerHTML = "..."
+      - pattern-not: $EL.outerHTML = "..."
+      - pattern-not: $EL.insertAdjacentHTML($POS, "...")
+      - pattern-not: document.write("...")
+      - pattern-not: document.writeln("...")
+      # Any `<x>.sanitize(...)`: DOMPurify, purify, an instance from createDOMPurify(window)...
+      - pattern-not: $EL.innerHTML = $PURIFY.sanitize(...)
+      - pattern-not: $EL.outerHTML = $PURIFY.sanitize(...)
+      - pattern-not: $EL.insertAdjacentHTML($POS, $PURIFY.sanitize(...))
+
+  - id: react-dangerously-set-inner-html
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Non-constant HTML passed to dangerouslySetInnerHTML: XSS risk. Render it as text, or
+      sanitize it first (e.g. DOMPurify.sanitize). If p/default already reports this, delete this rule.
+    patterns:
+      - pattern: '<$EL dangerouslySetInnerHTML={{__html: $V}} />'
+      - pattern-not: '<$EL dangerouslySetInnerHTML={{__html: "..."}} />'
+      - pattern-not: '<$EL dangerouslySetInnerHTML={{__html: $PURIFY.sanitize(...)}} />'
+      - focus-metavariable: $V
+
+  - id: auth-token-in-web-storage
+    languages: [javascript, typescript]
+    # WARNING: many SPAs do this on purpose; it is a trade-off, not always a bug.
+    severity: WARNING
+    message: "Auth token stored in localStorage/sessionStorage: any XSS can read it. Prefer httpOnly cookies."
+    patterns:
+      - pattern-either:
+          - pattern: localStorage.setItem($K, $V)
+          - pattern: sessionStorage.setItem($K, $V)
+          - pattern: window.localStorage.setItem($K, $V)
+          - pattern: window.sessionStorage.setItem($K, $V)
+      - metavariable-regex:
+          metavariable: $K
+          regex: (?i).*(token|jwt|auth(?!or)|session|secret|password).*
+
+  - id: secret-in-public-env
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: "Public env variables (VITE_, REACT_APP_, NEXT_PUBLIC_) are bundled into browser code: never put secrets in them."
+    # Names like *_API_KEY are left out on purpose: many are public by design
+    # (Stripe publishable key, Firebase, Google Maps). Use gitleaks for real secret values.
+    pattern-either:
+      - patterns:
+          - pattern: import.meta.env.$K
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^VITE_.*(SECRET|PRIVATE|PASSWORD|PASSWD|SERVICE_ROLE|ACCESS_TOKEN|AUTH_TOKEN).*
+      - patterns:
+          - pattern: process.env.$K
+          - metavariable-regex:
+              metavariable: $K
+              regex: ^(VITE_|REACT_APP_|NEXT_PUBLIC_).*(SECRET|PRIVATE|PASSWORD|PASSWD|SERVICE_ROLE|ACCESS_TOKEN|AUTH_TOKEN).*

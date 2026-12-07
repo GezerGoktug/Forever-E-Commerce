@@ -1,0 +1,26 @@
+# Gitleaks config — https://github.com/gitleaks/gitleaks#configuration
+title = "Forever-E-commerce"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "mongodb-uri-with-credentials"
+description = "MongoDB connection string with username and password"
+regex = '''mongodb(?:\+srv)?://[^\s:@/'"]+:[^\s@/'"]+@[^\s'"]+'''
+keywords = ["mongodb"]
+
+[[rules]]
+id = "redis-uri-with-password"
+description = "Redis connection string with password"
+regex = '''rediss?://[^\s:@/'"]*:[^\s@/'"]+@[^\s'"]+'''
+keywords = ["redis"]
+
+# Files/paths that should never be reported.
+[[allowlists]]
+description = "Lock files and generated output"
+paths = [
+  '''(^|/)pnpm-lock\.yaml$''',
+  '''(^|/)package-lock\.json$''',
+  '''(^|/)dist/''',
+]

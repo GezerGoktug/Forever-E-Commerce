@@ -1,7 +1,5 @@
-version: '3'
-
 services:
-
+  #? --- App Services ---
   frontend:
     build: ./frontend
     container_name: react-ui
@@ -49,6 +47,28 @@ services:
     depends_on:
       - database        
 
+  #? --- Dev tools ---
+  gitleaks:
+    image: ghcr.io/gitleaks/gitleaks:v8.30.1
+    container_name: gitleaks-tool
+    profiles: ["tools"]
+    entrypoint: ["sleep", "infinity"]
+    working_dir: /src
+    volumes:
+      - ./:/src:ro
+
+  semgrep:
+    image: semgrep/semgrep:1.188.0
+    container_name: semgrep-tool
+    profiles: ["tools"]
+    entrypoint: ["sleep", "infinity"]
+    working_dir: /src
+    environment:
+      - SEMGREP_SEND_METRICS=off
+      - SEMGREP_ENABLE_VERSION_CHECK=0
+    volumes:
+      - ./:/src:ro
+
 networks:
   mern-network:
-    driver: bridge      
+    driver: bridge
