@@ -1,7 +1,7 @@
 {
   "name": "forever-monorepo",
   "private": true,
-  "packageManager": "pnpm@10.23.0",
+  "packageManager": "pnpm@11.28.11",
   "scripts": {
     "dev:plugins": "pnpm --filter plugins dev",
     "dev:main": "concurrently -n \"PLUGINS,VITE-MAIN\" -c \"bgBlue.bold,bgGreen.bold\" \"pnpm run dev:plugins\" \"pnpm --filter main dev\"",
