@@ -14,8 +14,8 @@
         "@forever/storage-kit": "workspace:*"
     },
     "peerDependencies": {
-        "react": "18.3.1",
-        "react-dom": "18.3.1"
+        "react": "catalog:",
+        "react-dom": "catalog:"
     },
     "devDependencies": {
         "@types/react": "18.3.12",

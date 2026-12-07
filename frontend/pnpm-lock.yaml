@@ -4,6 +4,39 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+catalogs:
+  default:
+    '@tanstack/react-query':
+      specifier: 5.64.2
+      version: 5.64.2
+    axios:
+      specifier: 1.7.9
+      version: 1.7.9
+    dayjs:
+      specifier: 1.11.13
+      version: 1.11.13
+    react:
+      specifier: 18.3.1
+      version: 18.3.1
+    react-dom:
+      specifier: 18.3.1
+      version: 18.3.1
+    react-router-dom:
+      specifier: 7.0.2
+      version: 7.0.2
+    sass:
+      specifier: 1.97.3
+      version: 1.97.3
+    tsup:
+      specifier: 8.5.1
+      version: 8.5.1
+    typescript:
+      specifier: 5.9.3
+      version: 5.9.3
+    zustand:
+      specifier: 5.0.3
+      version: 5.0.3
+
 importers:
 
   .:
@@ -18,13 +51,13 @@ importers:
         specifier: 7.0.1
         version: 7.0.1(rollup@4.70.0)
       sass:
-        specifier: ^1.97.3
+        specifier: 'catalog:'
         version: 1.97.3
       tsup:
-        specifier: 8.5.1
+        specifier: 'catalog:'
         version: 8.5.1(postcss@8.5.34)(supports-color@8.1.1)(typescript@5.9.3)
       typescript:
-        specifier: ^5.9.3
+        specifier: 'catalog:'
         version: 5.9.3
 
   apps/admin:
@@ -66,19 +99,19 @@ importers:
         specifier: 3.10.0
         version: 3.10.0(react-hook-form@7.54.2(react@18.3.1))
       '@tanstack/react-query':
-        specifier: 5.64.2
+        specifier: 'catalog:'
         version: 5.64.2(react@18.3.1)
       '@types/react-helmet':
         specifier: 6.1.11
         version: 6.1.11
       axios:
-        specifier: 1.7.9
+        specifier: 'catalog:'
         version: 1.7.9(debug@4.4.3(supports-color@8.1.1))
       clsx:
         specifier: 2.1.1
         version: 2.1.1
       dayjs:
-        specifier: 1.11.13
+        specifier: 'catalog:'
         version: 1.11.13
       framer-motion:
         specifier: 11.15.0
@@ -87,13 +120,13 @@ importers:
         specifier: 6.1.0
         version: 6.1.0
       react:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1
       react-countup:
         specifier: 6.5.3
         version: 6.5.3(react@18.3.1)
       react-dom:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1(react@18.3.1)
       react-google-charts:
         specifier: 5.2.1
@@ -111,7 +144,7 @@ importers:
         specifier: 5.4.0
         version: 5.4.0(react@18.3.1)
       react-router-dom:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       react-select:
         specifier: 5.10.0
@@ -123,7 +156,7 @@ importers:
         specifier: 3.24.1
         version: 3.24.1
       zustand:
-        specifier: 5.0.3
+        specifier: 'catalog:'
         version: 5.0.3(@types/react@18.3.12)(react@18.3.1)
     devDependencies:
       '@eslint/js':
@@ -157,10 +190,10 @@ importers:
         specifier: 16.5.0
         version: 16.5.0
       sass:
-        specifier: 1.97.3
+        specifier: 'catalog:'
         version: 1.97.3
       typescript:
-        specifier: ~5.9.3
+        specifier: 'catalog:'
         version: 5.9.3
       typescript-eslint:
         specifier: 8.48.0
@@ -217,19 +250,19 @@ importers:
         specifier: 5.6.0
         version: 5.6.0
       '@tanstack/react-query':
-        specifier: 5.64.2
+        specifier: 'catalog:'
         version: 5.64.2(react@18.3.1)
       '@types/react-helmet':
         specifier: 6.1.11
         version: 6.1.11
       axios:
-        specifier: 1.7.9
+        specifier: 'catalog:'
         version: 1.7.9(debug@4.4.3(supports-color@8.1.1))
       clsx:
         specifier: 2.1.1
         version: 2.1.1
       dayjs:
-        specifier: 1.11.13
+        specifier: 'catalog:'
         version: 1.11.13
       framer-motion:
         specifier: 11.15.0
@@ -238,13 +271,13 @@ importers:
         specifier: 6.1.0
         version: 6.1.0
       react:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1
       react-countup:
         specifier: 6.5.3
         version: 6.5.3(react@18.3.1)
       react-dom:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1(react@18.3.1)
       react-helmet:
         specifier: 6.1.0
@@ -262,7 +295,7 @@ importers:
         specifier: 10.1.0
         version: 10.1.0(@types/react@18.3.12)(react@18.3.1)(supports-color@8.1.1)
       react-router-dom:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       react-select:
         specifier: 5.10.0
@@ -274,7 +307,7 @@ importers:
         specifier: 3.24.1
         version: 3.24.1
       zustand:
-        specifier: 5.0.3
+        specifier: 'catalog:'
         version: 5.0.3(@types/react@18.3.12)(react@18.3.1)
     devDependencies:
       '@eslint/js':
@@ -308,10 +341,10 @@ importers:
         specifier: 16.5.0
         version: 16.5.0
       sass:
-        specifier: 1.97.3
+        specifier: 'catalog:'
         version: 1.97.3
       typescript:
-        specifier: ~5.9.3
+        specifier: 'catalog:'
         version: 5.9.3
       typescript-eslint:
         specifier: 8.48.0
@@ -323,7 +356,7 @@ importers:
   packages/config/plugins:
     devDependencies:
       tsup:
-        specifier: 8.5.1
+        specifier: 'catalog:'
         version: 8.5.1(postcss@8.5.34)(supports-color@8.1.1)(typescript@5.9.3)
       vite:
         specifier: 7.3.1
@@ -335,7 +368,7 @@ importers:
         specifier: workspace:*
         version: link:../storage-kit
       axios:
-        specifier: 1.7.9
+        specifier: 'catalog:'
         version: 1.7.9(debug@4.4.3(supports-color@8.1.1))
 
   packages/libs/common-utils:
@@ -344,10 +377,10 @@ importers:
         specifier: workspace:*
         version: link:../hook-kit
       react:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1
       react-dom:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1(react@18.3.1)
     devDependencies:
       '@types/react':
@@ -366,10 +399,10 @@ importers:
         specifier: workspace:*
         version: link:../storage-kit
       react:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1
       react-dom:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1(react@18.3.1)
     devDependencies:
       '@types/react':
@@ -385,10 +418,10 @@ importers:
         specifier: workspace:*
         version: link:../storage-kit
       react:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1
       react-dom:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1(react@18.3.1)
     devDependencies:
       '@types/react':
@@ -401,7 +434,7 @@ importers:
   packages/libs/pagination-kit:
     dependencies:
       react:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1
     devDependencies:
       '@types/react':
@@ -411,13 +444,13 @@ importers:
   packages/libs/query-kit:
     dependencies:
       react:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1
       react-dom:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1(react@18.3.1)
       react-router-dom:
-        specifier: 7.0.2
+        specifier: 'catalog:'
         version: 7.0.2(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
     devDependencies:
       '@types/react':
@@ -432,10 +465,10 @@ importers:
   packages/libs/speech:
     dependencies:
       react:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1
       react-dom:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1(react@18.3.1)
     devDependencies:
       '@types/dom-speech-recognition':
@@ -458,10 +491,10 @@ importers:
         specifier: workspace:*
         version: link:../storage-kit
       react:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1
       react-dom:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1(react@18.3.1)
     devDependencies:
       '@types/react':
@@ -489,10 +522,10 @@ importers:
         specifier: 11.15.0
         version: 11.15.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       react:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1
       react-dom:
-        specifier: 18.3.1
+        specifier: 'catalog:'
         version: 18.3.1(react@18.3.1)
       react-icons:
         specifier: 5.4.0
