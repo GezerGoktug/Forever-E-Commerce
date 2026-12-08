@@ -1,0 +1,80 @@
+name: PR title
+description: Checks the PR title against Conventional Commits and blocks the PR if it fails.
+
+inputs:
+  max-length:
+    description: Maximum PR title length
+    default: "144"
+
+runs:
+  using: composite
+  steps:
+    - name: Check Conventional Commits format
+      id: check
+      env:
+        MAX: ${{ inputs.max-length }}
+        TITLE: ${{ github.event.pull_request.title }}
+      shell: bash
+      run: |
+        PATTERN='^(feat|fix|docs|ui|style|refactor|perf|test|chore|revert|ci|security)(\([a-z0-9._-]+\))?!?: .+'
+
+        TITLE=$(printf '%s' "$TITLE" | tr -d '\r')
+        SAFE_TITLE=$(printf '%s' "$TITLE" | tr '`' "'")
+
+        PROBLEM=""
+        if ! printf '%s' "$TITLE" | grep -Eq "$PATTERN"; then
+          PROBLEM="The title isn't in Conventional Commits format."
+        elif [ ${#TITLE} -gt $MAX ]; then
+          PROBLEM="The title is too long: ${#TITLE} characters (max $MAX)."
+        fi
+
+        if [ -z "$PROBLEM" ]; then
+          echo "✅ PR title is valid: $TITLE"
+          echo "valid=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        echo "::error title=PR title::$PROBLEM"
+        echo "valid=false" >> "$GITHUB_OUTPUT"
+
+        cat > "$RUNNER_TEMP/title-comment.md" <<EOF
+        ### ❌ PR title needs fixing
+
+        **Title:** \`$SAFE_TITLE\`
+        **Problem:** $PROBLEM
+
+        Expected format: \`type(scope)!: description\` (scope and \`!\` are optional, max $MAX characters)
+
+        | Allowed types |
+        |---|
+        | \`feat\` \`fix\` \`docs\` \`ui\` \`style\` \`refactor\` \`perf\` \`test\` \`chore\` \`revert\` \`ci\` \`security\` |
+
+        Examples:
+        - \`feat(auth): add login\`
+        - \`fix(cart): keep quantity after refresh\`
+        - \`refactor!: drop legacy order API\`
+
+        _Edit the PR title; this check runs again automatically and this comment disappears._
+        EOF
+        cat "$RUNNER_TEMP/title-comment.md" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Comment on the PR
+      if: steps.check.outputs.valid == 'false'
+      continue-on-error: true
+      uses: ./.github/actions/review/pr-comment
+      with:
+        header: pr-title
+        path: ${{ runner.temp }}/title-comment.md
+
+    - name: Remove the old comment (title is fixed)
+      if: steps.check.outputs.valid == 'true'
+      continue-on-error: true
+      uses: ./.github/actions/review/pr-comment
+      with:
+        header: pr-title
+        delete: true
+
+    - name: Block the PR
+      if: steps.check.outputs.valid == 'false'
+      shell: bash
+      run: exit 1

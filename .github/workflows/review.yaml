@@ -1,0 +1,61 @@
+# PR review: runs on every pull request. Each check is a composite action in .github/actions/review/
+#   title         PR title follows Conventional Commits and fits the max length   -> blocks
+#   dependencies  lock files match package.json (npm or pnpm)                      -> blocks
+#   code-review   gitleaks + semgrep on the PR's changes                           -> warning only
+
+name: PR review
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  title:
+    name: Title
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pr-title-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          sparse-checkout: .github/actions
+      - uses: ./.github/actions/review/pr-title
+        with:
+          max-length: 144
+
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-latest
+    concurrency:
+      group: dep-check-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: ./.github/actions/review/dep-check
+        with:
+          projects: backend frontend
+          node-version: "22"
+
+  code-review:
+    name: Code review
+    if: github.event.action != 'edited'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: code-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: ./.github/actions/review/code-review
+        with:
+          gitleaks-config: .gitleaks.toml
+          semgrep-config: .semgrep.yml
