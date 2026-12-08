@@ -1,0 +1,58 @@
+name: PR comment
+description: Creates, updates or deletes a single sticky comment on the current PR, identified by its header.
+
+inputs:
+  header:
+    description: Unique key of the comment; the same header always updates the same comment
+    required: true
+  path:
+    description: Markdown file with the comment body (not needed with delete)
+    default: ""
+  delete:
+    description: Delete the comment instead of writing it
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Sticky comment
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+        HEADER: ${{ inputs.header }}
+        BODY_PATH: ${{ inputs.path }}
+        DELETE: ${{ inputs.delete }}
+      run: |
+        export MARKER="<!-- pr-comment:$HEADER -->"
+
+        IDS=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
+          --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains($ENV.MARKER))) | .id')
+        ID=${IDS%%$'\n'*}
+
+        if [ "$DELETE" = "true" ]; then
+          if [ -n "$ID" ]; then
+            gh api -X DELETE "repos/$REPO/issues/comments/$ID" > /dev/null
+            echo "Deleted comment $ID ($HEADER)"
+          else
+            echo "No comment to delete ($HEADER)"
+          fi
+          exit 0
+        fi
+
+        if [ ! -f "$BODY_PATH" ]; then
+          echo "::error title=PR comment::Body file not found: $BODY_PATH"
+          exit 1
+        fi
+
+        PAYLOAD="$RUNNER_TEMP/pr-comment-$HEADER.json"
+        { printf '%s\n' "$MARKER"; cat "$BODY_PATH"; } | jq -Rs '{body: .}' > "$PAYLOAD"
+
+        if [ -n "$ID" ]; then
+          gh api -X PATCH "repos/$REPO/issues/comments/$ID" --input "$PAYLOAD" > /dev/null
+          echo "Updated comment $ID ($HEADER)"
+        else
+          gh api -X POST "repos/$REPO/issues/$PR/comments" --input "$PAYLOAD" > /dev/null
+          echo "Created comment ($HEADER)"
+        fi

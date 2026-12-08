@@ -1,0 +1,147 @@
+name: Code review
+description: Scans the PR's changes with gitleaks and semgrep and comments the findings (warning only).
+
+inputs:
+  gitleaks-config:
+    description: Gitleaks config path (from the repo root)
+    default: .gitleaks.toml
+  semgrep-config:
+    description: Project semgrep rules path (from the repo root)
+    default: .semgrep.yml
+
+runs:
+  using: composite
+  steps:
+    - name: gitleaks
+      id: gitleaks
+      shell: bash
+      env:
+        GITLEAKS_CONFIG: ${{ inputs.gitleaks-config }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        set +e
+        docker run --rm --user "$(id -u):$(id -g)" \
+          -v "$PWD:/repo" -v "$RUNNER_TEMP:/out" -w /repo \
+          zricethezav/gitleaks:latest git /repo \
+          --log-opts="$BASE_SHA..$HEAD_SHA" \
+          --config "/repo/$GITLEAKS_CONFIG" \
+          --redact --no-banner \
+          --report-format json --report-path /out/gitleaks.json \
+          --exit-code 0
+        echo "rc=$?" >> "$GITHUB_OUTPUT"
+
+    - name: Install semgrep
+      shell: bash
+      run: pipx install semgrep
+
+    - name: semgrep
+      id: semgrep
+      shell: bash
+      env:
+        SEMGREP_CONFIG: ${{ inputs.semgrep-config }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        set +e
+        semgrep scan \
+          --config p/default --config p/nodejsscan --config p/expressjs --config "$SEMGREP_CONFIG" \
+          --exclude-rule ajinabraham.njsscan.crypto.crypto_node.node_insecure_random_generator \
+          --severity WARNING --severity ERROR \
+          --baseline-commit "$(git merge-base "$BASE_SHA" "$HEAD_SHA")" \
+          --metrics off --quiet \
+          --json --output "$RUNNER_TEMP/semgrep.json"
+        echo "rc=$?" >> "$GITHUB_OUTPUT"
+
+    - name: Build the comment
+      id: report
+      env:
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        GITLEAKS_RC: ${{ steps.gitleaks.outputs.rc }}
+        SEMGREP_RC: ${{ steps.semgrep.outputs.rc }}
+        REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      shell: bash
+      run: |
+        LIMIT=50
+        LEAKS_JSON="$RUNNER_TEMP/gitleaks.json"
+        SEMGREP_JSON="$RUNNER_TEMP/semgrep.json"
+        OUT="$RUNNER_TEMP/code-review-comment.md"
+
+        LEAKS=0; FINDINGS=0; ERRORS=""
+        if [ "$GITLEAKS_RC" = "0" ] && [ -f "$LEAKS_JSON" ]; then
+          LEAKS=$(jq 'length' "$LEAKS_JSON")
+        else
+          ERRORS="$ERRORS\n- ⚠️ gitleaks couldn't run, see the [logs]($RUN_URL)."
+        fi
+        if [ "$SEMGREP_RC" = "0" ] && [ -f "$SEMGREP_JSON" ]; then
+          FINDINGS=$(jq '.results | length' "$SEMGREP_JSON")
+        else
+          ERRORS="$ERRORS\n- ⚠️ semgrep couldn't run, see the [logs]($RUN_URL)."
+        fi
+
+        if [ "$LEAKS" -eq 0 ] && [ "$FINDINGS" -eq 0 ] && [ -z "$ERRORS" ]; then
+          echo "✅ No secrets, no semgrep findings."
+          echo "found=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        {
+          echo "### ⚠️ Security scan: $((LEAKS + FINDINGS)) possible problem(s)"
+          echo
+          echo "_Warning only: this doesn't block the merge. Please take a look before merging._"
+
+          if [ -n "$ERRORS" ]; then
+            printf "$ERRORS\n"
+          fi
+
+          if [ "$LEAKS" -gt 0 ]; then
+            echo
+            echo "#### 🔑 gitleaks: $LEAKS secret(s) in this PR's commits"
+            echo
+            echo "| Rule | Location | Commit |"
+            echo "|---|---|---|"
+            jq -r --arg url "$REPO_URL" --argjson n "$LIMIT" '.[:$n][] |
+              "| `\(.RuleID)` | [\(.File):\(.StartLine)](\($url)/blob/\(.Commit)/\(.File)#L\(.StartLine)) | `\(.Commit[0:7])` |"' "$LEAKS_JSON"
+            [ "$LEAKS" -gt "$LIMIT" ] && echo && echo "_Showing the first $LIMIT, see the [logs]($RUN_URL) for all._"
+            echo
+            echo "> A secret that reached a commit stays in git history even if a later commit deletes it."
+            echo "> **Rotate it** (new password / key / token) and move it to an env variable."
+          fi
+
+          if [ "$FINDINGS" -gt 0 ]; then
+            echo
+            echo "#### 🔍 semgrep: $FINDINGS finding(s) in the changed code"
+            echo
+            echo "| | Rule | Location | Message |"
+            echo "|---|---|---|---|"
+            jq -r --arg url "$REPO_URL" --arg sha "$HEAD_SHA" --argjson n "$LIMIT" '.results[:$n][] |
+              "| \(if .extra.severity == "ERROR" then "🔴" else "🟡" end) | `\(.check_id | split(".") | last)` | [\(.path):\(.start.line)](\($url)/blob/\($sha)/\(.path)#L\(.start.line)) | \(.extra.message | gsub("[\r\n]+"; " ") | gsub("\\|"; "\\|") | .[0:200]) |"' "$SEMGREP_JSON"
+            [ "$FINDINGS" -gt "$LIMIT" ] && echo && echo "_Showing the first $LIMIT, see the [logs]($RUN_URL) for all._"
+            echo
+            echo "🔴 ERROR = likely a real vulnerability · 🟡 WARNING = risky pattern, may be intentional"
+          fi
+
+          echo
+          echo "<sub>False positive? Add \`// nosemgrep: <rule-id>\` (semgrep) or \`// gitleaks:allow\` (gitleaks) at the end of the line.</sub>"
+        } > "$OUT"
+
+        cat "$OUT" >> "$GITHUB_STEP_SUMMARY"
+        echo "::warning title=Security scan::$LEAKS secret(s), $FINDINGS semgrep finding(s). See the PR comment."
+        echo "found=true" >> "$GITHUB_OUTPUT"
+
+    - name: Comment on the PR
+      if: steps.report.outputs.found == 'true'
+      continue-on-error: true
+      uses: ./.github/actions/review/pr-comment
+      with:
+        header: code-review
+        path: ${{ runner.temp }}/code-review-comment.md
+
+    - name: Remove the old comment (all clean)
+      if: steps.report.outputs.found == 'false'
+      continue-on-error: true
+      uses: ./.github/actions/review/pr-comment
+      with:
+        header: code-review
+        delete: true

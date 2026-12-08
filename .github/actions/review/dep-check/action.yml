@@ -1,0 +1,130 @@
+name: Dependency check
+description: Checks that each project's lock file matches its package.json and blocks the PR if not.
+
+inputs:
+  projects:
+    description: Project folders to check (space separated, from the repo root)
+    default: backend frontend
+  node-version:
+    description: Node.js version used for the install
+    default: "22"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      with:
+        path: |
+          ~/.npm
+          ~/.local/share/pnpm/store
+        key: deps-${{ runner.os }}-${{ hashFiles('**/package-lock.json', '**/pnpm-lock.yaml') }}
+        restore-keys: deps-${{ runner.os }}-
+
+    - name: Check lock files
+      id: check
+      env:
+        PROJECTS: ${{ inputs.projects }}
+      shell: bash
+      run: |
+        OUT="$RUNNER_TEMP/dep-comment.md"
+        ROWS=""; DETAILS=""; FAILED=0
+
+        problem() {
+          FAILED=$((FAILED + 1))
+          ROWS="$ROWS| \`$1\` | $2 | $3 | $4 |"$'\n'
+          echo "::error title=Dependency check ($1)::$3"
+        }
+
+        add_log() {
+          DETAILS="$DETAILS<details><summary>$1: install output</summary>"$'\n\n```\n'
+          DETAILS="$DETAILS$(sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e '/Clean install a project/,$d' "$2" | tail -n 25)"$'\n```\n\n</details>\n'
+        }
+
+        pnpm_version() {
+          PM=$(jq -r '.packageManager // empty' "$1/package.json")
+          case "$PM" in pnpm@*) echo "${PM#pnpm@}" | cut -d+ -f1; return ;; esac
+          case "$(grep -m1 '^lockfileVersion' "$1/pnpm-lock.yaml" | tr -dc '0-9.')" in
+            5.*) echo 7 ;;
+            6.*) echo 8 ;;
+            *)   echo 10 ;;
+          esac
+        }
+
+        for DIR in $PROJECTS; do
+          echo "::group::$DIR"
+          LOG="$RUNNER_TEMP/$(echo "$DIR" | tr '/' '_').log"
+
+          if [ ! -f "$DIR/package.json" ]; then
+            problem "$DIR" "-" "\`package.json\` not found" "check \`projects\` in review.yaml"
+          elif [ -f "$DIR/pnpm-lock.yaml" ] && [ -f "$DIR/package-lock.json" ]; then
+            problem "$DIR" "npm + pnpm" "Both \`pnpm-lock.yaml\` and \`package-lock.json\` exist" "delete the one you don't use"
+          elif [ -f "$DIR/pnpm-lock.yaml" ]; then
+            V=$(pnpm_version "$DIR")
+            echo "pnpm@$V install --frozen-lockfile"
+            if (cd "$DIR" && npx --yes "pnpm@$V" install --frozen-lockfile --ignore-scripts) > "$LOG" 2>&1; then
+              echo "✅ $DIR: pnpm-lock.yaml is up to date"
+            else
+              problem "$DIR" "pnpm $V" "\`pnpm-lock.yaml\` doesn't match \`package.json\`" "\`cd $DIR && pnpm i\`"
+              add_log "$DIR" "$LOG"
+            fi
+          elif [ -f "$DIR/package-lock.json" ]; then
+            echo "npm ci"
+            if (cd "$DIR" && npm ci --ignore-scripts --no-audit --no-fund) > "$LOG" 2>&1; then
+              echo "✅ $DIR: package-lock.json is up to date"
+            else
+              problem "$DIR" "npm" "\`package-lock.json\` doesn't match \`package.json\`" "\`cd $DIR && npm i\`"
+              add_log "$DIR" "$LOG"
+            fi
+          else
+            problem "$DIR" "-" "No lock file (\`package-lock.json\` or \`pnpm-lock.yaml\`)" "\`cd $DIR && npm i\` (or \`pnpm i\`)"
+          fi
+          [ -f "$LOG" ] && cat "$LOG"
+          echo "::endgroup::"
+        done
+
+        if [ "$FAILED" -eq 0 ]; then
+          echo "✅ All lock files are up to date."
+          echo "failed=false" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        {
+          echo "### ❌ Dependency check: $FAILED project(s) need a fix"
+          echo
+          echo "| Project | Package manager | Problem | Fix |"
+          echo "|---|---|---|---|"
+          printf '%s' "$ROWS"
+          echo
+          echo "Run the fix command, then **commit the updated lock file**."
+          echo
+          printf '%s' "$DETAILS"
+          echo
+          echo "_This check runs again on your next push and this comment disappears once it passes._"
+        } > "$OUT"
+        cat "$OUT" >> "$GITHUB_STEP_SUMMARY"
+        echo "failed=true" >> "$GITHUB_OUTPUT"
+
+    - name: Comment on the PR
+      if: steps.check.outputs.failed == 'true'
+      continue-on-error: true
+      uses: ./.github/actions/review/pr-comment
+      with:
+        header: dep-check
+        path: ${{ runner.temp }}/dep-comment.md
+
+    - name: Remove the old comment (all good)
+      if: steps.check.outputs.failed == 'false'
+      continue-on-error: true
+      uses: ./.github/actions/review/pr-comment
+      with:
+        header: dep-check
+        delete: true
+
+    - name: Block the PR
+      if: steps.check.outputs.failed == 'true'
+      shell: bash
+      run: exit 1
