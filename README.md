@@ -83,6 +83,9 @@ The codebase started to grow for Admin and main application . For this reason th
 - **@forever/common-utils**: structures, tools, and components that are not related to the UI but may be frequently used.
 - **@forever/theme-kit**: component function set about theme settings.
 - **@forever/query-kit**: helper functions, hooks about better manage, create search params.
+- **@forever/google-oauth-kit**: provider, hook and button set for Google OAuth login in a popup window with PKCE and state check.
+- **@forever/pagination-kit**: headless pagination hook and compound components (prev, next, page buttons) with page range info.
+- **@forever/stream-reader**: helper that reads server-sent event (SSE) streams chunk by chunk and parses each data line, used for streaming AI chatbot responses.
 
 ### 🌐 **Backend:**
 - **Express.js**: Web framework for building Rest APIs in Node.js.
@@ -110,6 +113,12 @@ The codebase started to grow for Admin and main application . For this reason th
 ### 🛠 **Devops:**
 - **Docker** : For application containerization
 - **Nginx** : For web server and reverse proxy
+
+### 🌐 **Development Experience:**
+- **Husky** : Check commit message, diffs when pre-commit
+- **GitHub Actions** : Trigger some check processes when pull requests are opened, updated or edited
+- **Semgrep** : Find security leaks in code diffs for OWASP list
+- **Gitleaks** : Find secret api key, token or similar leaks
 
 ### 🌐 **Deployment:**
 - **Netlify** : Frontend Monorepo hosting
